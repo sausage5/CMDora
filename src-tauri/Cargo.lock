@@ -479,15 +479,17 @@ dependencies = [
 
 [[package]]
 name = "cmdora"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "portable-pty",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "windows-sys 0.101.0",
  "windows-version",
 ]
 

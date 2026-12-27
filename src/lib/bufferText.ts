@@ -1,3 +1,4 @@
+import { readTitle, trackSubmissions } from "./claudeReply.ts";
 import type { IBuffer, IBufferLine, IDisposable, IMarker, Terminal } from "@xterm/xterm";
 
 interface Position {
@@ -56,13 +57,49 @@ interface Mark {
   column: number;
 }
 
+/** One command typed at the prompt. */
+export interface Command {
+  /** The number shell_integration.ps1 gave it. */
+  run: number;
+  /** Whether it is known to run Claude Code. */
+  claude: boolean;
+  /** Whether it took typed input, as Claude Code does and `claude --help` does not. */
+  interactive: boolean;
+  running: boolean;
+  /** When it started, from `performance.now()` like every time here, because the clock can be changed. */
+  startedAt: number;
+  /** When Enter was last pressed in it. */
+  submittedAt: number;
+  /** When Enter was last pressed in it on what may have been a prompt. */
+  promptedAt: number;
+  /** Whether Claude works, according to the terminal's title, since when, and when it last started to. */
+  title?: { busy: boolean; since: number; busyAt: number };
+}
+
+interface Listeners {
+  /** A program whose command does not mention Claude Code started to take input. */
+  onInteractive?: (command: Command) => void;
+  onFinished?: (command: Command) => void;
+}
+
 /**
  * Follows the OSC 133 marks sent by shell_integration.ps1. `read` returns the
- * output of the command that finished most recently.
+ * output of the command that finished most recently, and `command` describes the
+ * command that a copy is about.
  */
-export function trackCommandOutput(term: Terminal): IDisposable & { read: () => CommandOutput } {
+export function trackCommandOutput(
+  term: Terminal,
+  { onInteractive, onFinished }: Listeners = {},
+): IDisposable & {
+  read: () => CommandOutput;
+  command: () => Command | undefined;
+  noteInput: (data: string) => void;
+} {
   let started: Mark | undefined;
   let finished: { start: Mark; end: Mark } | undefined;
+  let current: Command | undefined;
+  let last: Command | undefined;
+  let submissions = trackSubmissions();
 
   const mark = (): Mark => ({
     marker: term.registerMarker(0),
@@ -74,13 +111,50 @@ export function trackCommandOutput(term: Terminal): IDisposable & { read: () => 
     if (data.startsWith("C")) {
       started?.marker?.dispose();
       started = mark();
+      submissions = trackSubmissions();
+      current = {
+        run: Number(/;run=(\d+)/.exec(data)?.[1] ?? 0),
+        claude: data.includes(";claude=1"),
+        interactive: false,
+        running: true,
+        startedAt: performance.now(),
+        submittedAt: 0,
+        promptedAt: 0,
+      };
     } else if (data.startsWith("D") && started) {
       finished?.start.marker?.dispose();
       finished?.end.marker?.dispose();
       finished = { start: started, end: mark() };
       started = undefined;
+      last = current;
+      current = undefined;
+      if (last) {
+        last.running = false;
+        onFinished?.(last);
+      }
     }
     return true;
+  });
+
+  // Programs that take typed text turn on bracketed paste (2004), and turn it off
+  // when they exit. PowerShell and ordinary commands do not.
+  const modeHandler = term.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+    if (current && params.includes(2004)) {
+      current.interactive = true;
+      if (!current.claude) onInteractive?.(current);
+    }
+    return false; // xterm.js still sets the mode.
+  });
+
+  // Also finds Claude Code behind a script or on another computer.
+  const titleHandler = term.onTitleChange((title) => {
+    if (!current) return;
+    const { claude, busy } = readTitle(title);
+    if (claude) current.claude = true;
+    if (busy !== undefined && busy !== current.title?.busy) {
+      const since = performance.now();
+      current.title = { busy, since, busyAt: busy ? since : (current.title?.busyAt ?? 0) };
+    }
   });
 
   // When a running command clears the screen, its output starts again from the
@@ -103,6 +177,14 @@ export function trackCommandOutput(term: Terminal): IDisposable & { read: () => 
     dispose: () => {
       handler.dispose();
       clearHandler.dispose();
+      modeHandler.dispose();
+      titleHandler.dispose();
+    },
+    command: () => (current?.interactive || current?.claude ? current : last),
+    noteInput: (data) => {
+      if (!current) return;
+      submissions.note(data, performance.now());
+      Object.assign(current, submissions.read());
     },
     read: () => {
       if (!finished) return { state: "none" };

@@ -1,3 +1,4 @@
+pub mod claude;
 pub mod config;
 pub mod open;
 pub mod terminal;
@@ -17,14 +18,20 @@ use terminal::{StartInfo, Terminals};
 // thread. The frontend sends one write or resize at a time to keep them ordered.
 
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)] // The page passes them by name.
 fn terminal_start(
+    app: AppHandle,
     terminals: State<'_, Terminals>,
     cols: u16,
     rows: u16,
     folder: Option<PathBuf>,
+    copy_claude: bool,
     on_output: Channel<InvokeResponseBody>,
     on_exit: Channel<u32>,
 ) -> Result<StartInfo, String> {
+    if let Ok(folder) = app.path().app_local_data_dir() {
+        terminals.claude.enable(&folder.join("claude"), copy_claude);
+    }
     terminals.start(
         cols,
         rows,
@@ -64,6 +71,29 @@ fn terminal_ack(terminals: State<'_, Terminals>, id: u32, bytes: usize) {
 #[tauri::command(async)]
 fn terminal_stop(terminals: State<'_, Terminals>, id: u32) {
     terminals.stop(id);
+}
+
+/// Claude Code's latest response in one command of a terminal.
+#[tauri::command(async)]
+fn claude_reply(
+    terminals: State<'_, Terminals>,
+    id: u32,
+    run: u32,
+) -> Result<Option<claude::Reply>, String> {
+    terminals.claude.read(id, run)
+}
+
+/// Turns copying Claude's responses on or off, from the next command on.
+#[tauri::command(async)]
+fn claude_turn(terminals: State<'_, Terminals>, on: bool) {
+    terminals.claude.turn(on);
+}
+
+/// Whether Claude Code started in a terminal within the last `age` milliseconds and
+/// still runs.
+#[tauri::command(async)]
+fn claude_runs(terminals: State<'_, Terminals>, id: u32, age: u64) -> bool {
+    terminals.runs_claude(id, age)
 }
 
 fn config_store(app: &AppHandle) -> Result<ConfigStore, String> {
@@ -110,6 +140,9 @@ pub fn run() {
             terminal_resize,
             terminal_ack,
             terminal_stop,
+            claude_reply,
+            claude_turn,
+            claude_runs,
             config_load,
             config_save,
             config_back_up,
@@ -125,7 +158,9 @@ pub fn run() {
         .expect("CMDora could not start")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                app.state::<Terminals>().stop_all();
+                let terminals = app.state::<Terminals>();
+                terminals.stop_all();
+                terminals.claude.remove_all();
             }
         });
 }

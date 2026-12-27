@@ -19,6 +19,8 @@ export interface Preferences {
   theme: Theme;
   confirm: ConfirmMode;
   projectFolder: string | null;
+  /** Whether Copy output copies Claude Code's latest response. */
+  copyClaude: boolean;
 }
 
 export interface Config extends Preferences, Workspace {}
@@ -28,6 +30,7 @@ export const defaultPreferences: Preferences = {
   theme: "dark",
   confirm: "risky",
   projectFolder: null,
+  copyClaude: true,
 };
 
 const defaultConfig = (): Config => ({ ...defaultPreferences, ...defaultWorkspace() });
@@ -103,6 +106,11 @@ export function parseConfig(text: string): { config: Config; problems: Problem[]
       data.projectFolder === null
         ? null
         : read("projectFolder", (v) => (typeof v === "string" && v ? v : undefined), null),
+    copyClaude: read(
+      "copyClaude",
+      (v) => (typeof v === "boolean" ? v : undefined),
+      defaultPreferences.copyClaude,
+    ),
     ...workspace,
   };
   const problems: Problem[] = [];

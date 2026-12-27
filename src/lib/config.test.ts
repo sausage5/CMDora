@@ -14,6 +14,7 @@ const full: Config = {
   theme: "light",
   confirm: "always",
   projectFolder: "C:\\é中",
+  copyClaude: false,
   categories: [{ id: "mine", name: "Größe", icon: "Rocket", collapsed: true }],
   commands: [{ ...custom, category: "mine" }],
   toolbar: [
@@ -35,7 +36,9 @@ test("version 1 settings are upgraded without losing anything", () => {
   const old = { sidebar: "compact", theme: "light", confirm: "always", projectFolder: "C:\\p", commands };
   const { config, problems } = parseConfig(JSON.stringify(old));
   assert.deepEqual(problems, ["old"]);
-  assert.deepEqual(config, { ...old, categories: defaultCategories, toolbar: defaultToolbar });
+  assert.deepEqual(config, {
+    ...old, copyClaude: true, categories: defaultCategories, toolbar: defaultToolbar,
+  });
 });
 
 test("missing settings use defaults, and empty lists are allowed", () => {

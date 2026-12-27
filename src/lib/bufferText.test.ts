@@ -43,6 +43,66 @@ test("drops the space ConPTY adds when a wide character does not fit", async () 
   assert.deepEqual(output.read(), { state: "found", text: "abcdef 中", truncated: false });
 });
 
+const claude = (run: number) => `\x1b]133;C;run=${run};claude=1\x07`;
+
+test("a running program's output so far is never offered as output", async () => {
+  const { output, write } = open({ rows: 8 });
+  await write(`PS> git\r\n${START}old\r\n${END}PS> python\r\n${START}`);
+  // An ordinary running command keeps the last finished output.
+  assert.equal(output.command()?.interactive, false);
+  await write("\x1b[?2004h>>> 1\r\n1\r\n>>> \x1b[?2004l");
+  // It stays interactive while it works, when it turns the mode off.
+  const { claude, interactive, running } = output.command()!;
+  assert.deepEqual({ claude, interactive, running }, { claude: false, interactive: true, running: true });
+  assert.deepEqual(output.read(), { state: "found", text: "old", truncated: false });
+  await write(`bye\r\n${END}PS> `);
+  assert.equal(output.command()?.running, false);
+});
+
+test("knows Claude Code from its command or its title", async () => {
+  const { output, write } = open();
+  await write(`${claude(3)}\x1b[?2004h`);
+  assert.deepEqual([output.command()?.run, output.command()?.claude], [3, true]);
+  await write(`${END}${START}\x1b]0;pwsh\x07\x1b[?2004h`);
+  assert.equal(output.command()?.claude, false);
+  await write("\x1b]0;✳ Claude Code\x07\x1b]0;✳ My topic\x07");
+  assert.equal(output.command()?.claude, true);
+  assert.equal(output.command()?.title?.busy, false);
+  await write("\x1b]0;◐ My topic\x07");
+  assert.equal(output.command()?.title?.busy, true);
+});
+
+test("the time of input and titles does not come from the clock", async () => {
+  const { output, write } = open();
+  const clock = Date.now;
+  try {
+    await write(`${claude(1)}\x1b[?2004h\x1b]0;✳ Claude Code\x07\x1b]0;◐ Claude Code\x07`);
+    // Someone sets the clock back by an hour.
+    Date.now = () => clock() - 3_600_000;
+    output.noteInput("\r");
+    await write("\x1b]0;✳ Claude Code\x07");
+  } finally {
+    Date.now = clock;
+  }
+  const { startedAt, submittedAt, title } = output.command()!;
+  const times = [0, startedAt, title!.busyAt, submittedAt, title!.since, performance.now()];
+  assert.deepEqual(times, times.toSorted((a, b) => a - b));
+  assert.equal(title!.busy, false);
+});
+
+test("reports commands that end and programs that may hide Claude Code", async () => {
+  const seen: string[] = [];
+  const term = new xterm.Terminal({ allowProposedApi: true });
+  trackCommandOutput(term, {
+    onInteractive: ({ run }) => seen.push(`interactive ${run}`),
+    onFinished: ({ run }) => seen.push(`finished ${run}`),
+  });
+  await new Promise<void>((done) =>
+    term.write(`${claude(1)}\x1b[?2004h${END}\x1b]133;C;run=2;claude=0\x07\x1b[?2004h${END}`, done),
+  );
+  assert.deepEqual(seen, ["finished 1", "interactive 2", "finished 2"]);
+});
+
 test("handles output that does not end with a new line", async () => {
   const { output, write } = open();
   await write(`${START}abc${END}PS> `);

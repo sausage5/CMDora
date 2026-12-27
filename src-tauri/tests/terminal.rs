@@ -26,7 +26,12 @@ impl Shell {
     }
 
     fn start_in(folder: Option<PathBuf>, auto_ack: bool) -> Self {
+        Self::start_with(folder, auto_ack, |_| {})
+    }
+
+    fn start_with(folder: Option<PathBuf>, auto_ack: bool, setup: impl Fn(&Terminals)) -> Self {
         let terminals = Arc::new(Terminals::default());
+        setup(&terminals);
         let output = Arc::new(Mutex::new(Vec::new()));
         let (exit_tx, exit) = mpsc::channel();
         let sink = output.clone();
@@ -154,11 +159,92 @@ fn command_output_is_marked_without_changing_the_prompt() {
     shell.wait_for("mark\r\n\x1b]133;D\x07");
     let text = shell.text();
     // The empty line is not a command, so there is one start mark.
-    assert_eq!(text.matches("\x1b]133;C\x07").count(), 1, "{text:?}");
+    assert_eq!(text.matches("\x1b]133;C;").count(), 1, "{text:?}");
+    assert!(text.contains("\x1b]133;C;run=1;claude=0\x07"), "{text:?}");
+    // The number reaches programs, with the shell they belong to.
+    shell.write("\"r$('un')$env:CMDORA_RUN\"\r");
+    let pid = shell.info.pid.unwrap();
+    shell.wait_for(&format!("run2-{pid}\r\n"));
     assert!(
         !text.contains("__cmdora"),
         "setup must stay invisible: {text:?}"
     );
+}
+
+#[test]
+fn recognizes_the_commands_that_start_claude() {
+    let shell = Shell::start(true);
+    shell.wait_for("\x1b]133;A\x07PS ");
+    // The lines are only given to the function that decides. None of them runs.
+    shell.write("function cc2 { cc3 @args }; function cc3 { claude -c }; Set-Alias cc4 cc2\r");
+    let cases = [
+        ("claude", 1),
+        ("claude.exe -c", 1),
+        ("CLAUDE.CMD", 1),
+        ("cd x; claude 'hi'", 1),
+        (r"& 'C:\a b\claude.exe' -p x", 1),
+        ("$env:A=1; if (1) { claude }", 1),
+        ("npx @anthropic-ai/claude-code", 1),
+        ("npx --yes @anthropic-ai/claude-code@latest -c", 1),
+        ("npm exec @anthropic-ai/claude-code", 1),
+        ("cc4 now", 1),
+        ("vim claude", 0),
+        ("ssh host claude", 0),
+        ("cd claude", 0),
+        ("'claude'", 0),
+        ("echo claude # claude", 0),
+        ("git commit -m 'run claude; claude'", 0),
+        ("claude-notes", 0),
+        ("npm install -g @anthropic-ai/claude-code", 0),
+        ("npx cowsay claude", 0),
+    ];
+    for (number, (line, expected)) in (1..).zip(cases) {
+        let quoted = line.replace('\'', "''");
+        shell.write(&format!(
+            "\"n$({number}):$([int](__cmdoraIsClaude '{quoted}'))\"\r"
+        ));
+        shell.wait_for(&format!("n{number}:"));
+        let answer = format!("n{number}:{expected}\r\n");
+        wait_until(
+            || shell.text().contains(&answer),
+            || format!("{line}: {}", shell.text()),
+        );
+    }
+}
+
+#[test]
+fn passes_the_plugin_to_claude_only_while_it_is_on() {
+    let base = env::temp_dir().join(format!("cmdora-plugin-{}", process::id()));
+    let shell = Shell::start_with(None, true, |terminals| terminals.claude.enable(&base, true));
+    shell.wait_for("\x1b]133;A\x07PS ");
+    let show = |mark: u32, expected: &str| {
+        shell.write(&format!(
+            "\"p$({mark}):\" + ($env:CLAUDE_CODE_PLUGIN_DIRS -replace '[^;]*[\\\\/]plugin','PLUGIN')\r"
+        ));
+        shell.wait_for(&format!("p{mark}:{expected}\r\n"));
+    };
+    show(1, "PLUGIN");
+    // What the user puts there is kept, and CMDora's part is not forced back.
+    shell.write("$env:CLAUDE_CODE_PLUGIN_DIRS = 'C:\\own'\r");
+    show(2, r"C:\own");
+    shell.terminals.claude.turn(false);
+    show(3, r"C:\own");
+    shell.terminals.claude.turn(true);
+    show(4, r"PLUGIN;C:\own");
+    shell.terminals.claude.turn(false);
+    show(5, r"C:\own");
+
+    let folder = fs::read_dir(&base).unwrap().next().unwrap().unwrap();
+    let responses = folder.path().join("0");
+    assert!(responses.exists());
+    shell.write("exit\r");
+    shell.exit.recv_timeout(TIMEOUT).unwrap();
+    assert!(
+        !responses.exists(),
+        "ending the shell deletes its responses"
+    );
+    shell.terminals.claude.remove_all();
+    fs::remove_dir(base).unwrap();
 }
 
 #[test]

@@ -62,12 +62,26 @@ export function App({ initialConfig, problem }: Props) {
       (error) => setNotice({ kind: "error", text: String(error) }),
     ),
   );
-  const update = (changes: Partial<Config>) => {
+  const update = useCallback((changes: Partial<Config>) => {
     const next = { ...latestConfig.current, ...changes };
     latestConfig.current = next;
     setConfig(next);
     save(next);
-  };
+  }, [save]);
+
+  const copyClaude = useCallback(() => latestConfig.current.copyClaude, []);
+  const onClaudeBlocked = useCallback(() => {
+    update({ copyClaude: false });
+    setNotice({
+      kind: "error",
+      text: "Your organization's Claude Code settings do not allow the plugin CMDora copies responses with. CMDora has turned it off, so run Claude again.",
+    });
+  }, [update, setNotice]);
+  useEffect(() => {
+    invoke("claude_turn", { on: config.copyClaude }).catch((error: unknown) => {
+      setNotice({ kind: "error", text: String(error) });
+    });
+  }, [config.copyClaude, setNotice]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = config.theme;
@@ -263,6 +277,8 @@ export function App({ initialConfig, problem }: Props) {
           status={status}
           theme={config.theme}
           folder={config.projectFolder}
+          copyClaude={copyClaude}
+          onClaudeBlocked={onClaudeBlocked}
           onStatus={setStatus}
           onNotice={setNotice}
           onFolder={setFolder}
@@ -287,7 +303,7 @@ export function App({ initialConfig, problem }: Props) {
             setConfirmation({
               title: "Reset preferences",
               message:
-                "The sidebar, theme, confirmation and project folder settings return to their defaults. Your commands, categories and toolbar are kept.",
+                "The sidebar, theme, confirmation, Claude and project folder settings return to their defaults. Your commands, categories and toolbar are kept.",
               action: "Reset",
               onConfirm: () => update(defaultPreferences),
             })

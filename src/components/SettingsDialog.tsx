@@ -46,6 +46,14 @@ export function SettingsDialog({ config, onChange, onManage, onRestoreCommands, 
             onChange={(confirm) => onChange({ confirm })}
           />
         </Row>
+        <Row label="Copy output in Claude">
+          <Choice<"on" | "off">
+            label="Copy output in Claude"
+            value={config.copyClaude ? "on" : "off"}
+            options={{ on: "Latest response", off: "Off" }}
+            onChange={(choice) => onChange({ copyClaude: choice === "on" })}
+          />
+        </Row>
         <hr className="border-line" />
         <Row label="Commands">
           <div className="flex gap-2">

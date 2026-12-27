@@ -4,6 +4,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Terminal } from "@xterm/xterm";
 import { readAll, trackCommandOutput } from "./bufferText.ts";
+import { type ClaudeReply, isBlocked, latestResponse } from "./claudeReply.ts";
 import { changeFolderCommand } from "./commands.ts";
 import type { Theme } from "./config.ts";
 import { trackPrompt, type PromptState } from "./promptState.ts";
@@ -42,6 +43,10 @@ interface TerminalOptions {
   theme: Theme;
   /** Where the session starts. Null means the home folder. */
   folder: string | null;
+  /** Whether to copy Claude Code's responses. */
+  copyClaude: () => boolean;
+  /** An administrator does not allow it, and Claude Code refused to start. */
+  onClaudeBlocked: () => void;
   onStatus: (status: TerminalStatus) => void;
   onNotice: (notice: Notice) => void;
   /** The shell's current folder, or null when it is not in the file system. */
@@ -65,6 +70,9 @@ interface StartInfo {
 /** Must stay well below MAX_UNACKED_BYTES in src-tauri/src/terminal.rs. */
 const ACK_BATCH_BYTES = 128 * 1024;
 
+/** The terminal can show that a command started a little after it did. */
+const PARSE_DELAY_MS = 2000;
+
 /** Lets a window drag or sidebar animation finish, so the shell redraws once. */
 const RESIZE_DELAY_MS = 80;
 
@@ -73,7 +81,7 @@ const RESIZE_DELAY_MS = 80;
  */
 export function openTerminal(
   container: HTMLElement,
-  { theme, folder, onStatus, onNotice, onFolder }: TerminalOptions,
+  { theme, folder, copyClaude, onClaudeBlocked, onStatus, onNotice, onFolder }: TerminalOptions,
 ): TerminalHandle {
   let disposed = false;
   let ended = false;
@@ -99,7 +107,23 @@ export function openTerminal(
   term.unicode.activeVersion = "11";
   term.open(container);
   fit.fit();
-  const commandOutput = trackCommandOutput(term);
+  const commandOutput = trackCommandOutput(term, {
+    onInteractive: (command) => {
+      call<boolean>("claude_runs", {
+        age: Math.round(performance.now() - command.startedAt) + PARSE_DELAY_MS,
+      }).then(
+        (runs) => {
+          if (runs) command.claude = true;
+        },
+        (error: unknown) => console.error(error),
+      );
+    },
+    onFinished: (command) => {
+      if (!command.claude || command.interactive) return;
+      const output = commandOutput.read();
+      if (output.state === "found" && isBlocked(output.text)) onClaudeBlocked();
+    },
+  });
   const prompt = trackPrompt(term, onFolder);
 
   const copy = async (text: string, success: Notice) => {
@@ -115,7 +139,43 @@ export function openTerminal(
     if (text.trim()) void copy(text, { kind: "success", text: `Selection copied.${hint}` });
     else onNotice({ kind: "info", text: "Select some text to copy first." });
   };
-  const copyOutput = () => {
+  /** Returns false when the command's output can be copied like any other. */
+  const copyClaudeResponse = async () => {
+    const command = commandOutput.command();
+    // `claude --version` and `claude -p` print ordinary output.
+    if (!command || !(command.interactive || (command.claude && command.running))) return false;
+    const inform = (text: string) => {
+      onNotice({ kind: "info", text });
+      return true;
+    };
+    let reply: ClaudeReply | null = null;
+    let receivedAt = 0;
+    try {
+      const { id } = await session;
+      reply = await invoke<ClaudeReply | null>("claude_reply", { id, run: command.run });
+      receivedAt = performance.now();
+    } catch (error) {
+      console.error(error);
+      return inform(`${String(error)} Nothing was copied.`);
+    }
+    if (!reply && !command.claude) {
+      return (
+        command.running &&
+        inform("The running program has not finished. Select text in the terminal to copy it.")
+      );
+    }
+    if (ended) return inform("This session has ended, so Claude's response is no longer available.");
+    if (!copyClaude()) {
+      return inform("Copying Claude's responses is turned off in Settings. Type /copy in Claude instead.");
+    }
+    if (!reply && !command.interactive) return inform("Claude is still starting or working.");
+    const response = latestResponse(reply, command, receivedAt);
+    if ("notice" in response) return inform(response.notice);
+    await copy(response.text, { kind: "success", text: "Claude's latest response copied." });
+    return true;
+  };
+  const copyOutput = async () => {
+    if (await copyClaudeResponse()) return;
     const output = commandOutput.read();
     if (output.state === "none") {
       onNotice({ kind: "info", text: "No command has finished yet." });
@@ -174,6 +234,7 @@ export function openTerminal(
     cols: term.cols,
     rows: term.rows,
     folder,
+    copyClaude: copyClaude(),
     onOutput,
     onExit,
   });
@@ -182,9 +243,9 @@ export function openTerminal(
     // Input can race with the shell exiting; the exit itself is reported.
     if (!disposed && !ended) console.error(error);
   };
-  const call = async (command: string, args: Record<string, unknown>) => {
+  const call = async <T = void>(command: string, args: Record<string, unknown>) => {
     const { id } = await session;
-    if (!ended) await invoke(command, { id, ...args });
+    if (!ended) return await invoke<T>(command, { id, ...args });
   };
   const sendInput = createSerialSender<string>(
     (data) => call("terminal_write", { data }),
@@ -217,6 +278,7 @@ export function openTerminal(
 
   term.onData((data) => {
     prompt.noteInput(data);
+    commandOutput.noteInput(data);
     sendInput(data);
   });
   term.onResize(({ cols, rows }) => sendSize({ cols, rows }));
@@ -301,7 +363,7 @@ export function openTerminal(
     },
     focus: () => term.focus(),
     copySelection: () => copySelection(),
-    copyOutput,
+    copyOutput: () => void copyOutput(),
     copyAll,
     dispose: () => {
       disposed = true;

@@ -19,6 +19,7 @@ use std::{
     thread,
 };
 
+use crate::claude::{self, Integration};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 
@@ -45,9 +46,11 @@ pub struct StartInfo {
 pub struct Terminals {
     next_id: AtomicU32,
     sessions: Arc<Mutex<HashMap<u32, Arc<Session>>>>,
+    pub claude: Arc<Integration>,
 }
 
 struct Session {
+    pid: Option<u32>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -129,6 +132,8 @@ impl Terminals {
         command.args(["-NoLogo", "-NoExit", "-Command", SHELL_INTEGRATION]);
         command.env("TERM_PROGRAM", "CMDora");
         command.env("COLORTERM", "truecolor");
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.claude.add_to(&mut command, id);
         let requested = folder.is_some();
         let folder = folder.filter(|folder| folder.is_dir());
         let folder_found = !requested || folder.is_some();
@@ -154,9 +159,9 @@ impl Terminals {
         // The slave also holds the pseudoconsole open.
         drop(pty.slave);
 
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let pid = child.process_id();
         let session = Arc::new(Session {
+            pid,
             master: Mutex::new(Some(pty.master)),
             writer: Mutex::new(writer),
             killer: Mutex::new(child.clone_killer()),
@@ -176,11 +181,13 @@ impl Terminals {
         });
 
         let sessions = self.sessions.clone();
+        let responses = self.claude.clone();
         thread::spawn(move || {
             let code = child.wait().map_or(u32::MAX, |status| status.exit_code());
             drop(lock(&session.master).take());
             let _ = reader_thread.join();
             lock(&sessions).remove(&id);
+            responses.forget(id);
             on_exit(code);
         });
 
@@ -231,6 +238,13 @@ impl Terminals {
         for session in sessions {
             session.stop();
         }
+    }
+
+    /// Whether Claude Code started in this terminal within the last `age`
+    /// milliseconds and still runs.
+    pub fn runs_claude(&self, id: u32, age: u64) -> bool {
+        let shell = self.get(id).ok().and_then(|session| session.pid);
+        shell.is_some_and(|shell| claude::runs_in(shell, age))
     }
 
     fn get(&self, id: u32) -> Result<Arc<Session>> {

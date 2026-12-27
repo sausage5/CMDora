@@ -14,6 +14,8 @@ interface Props {
   folder: string | null;
   handle: RefObject<TerminalHandle | null>;
   /** Callbacks must be stable: a new function starts a new session. */
+  copyClaude: () => boolean;
+  onClaudeBlocked: () => void;
   onStatus: (status: TerminalStatus) => void;
   onNotice: (notice: Notice) => void;
   onFolder: (folder: string | null) => void;
@@ -21,7 +23,7 @@ interface Props {
 }
 
 export function TerminalView(props: Props) {
-  const { status, handle, onStatus, onNotice, onFolder, onRestart } = props;
+  const { status, handle, copyClaude, onClaudeBlocked, onStatus, onNotice, onFolder, onRestart } = props;
   const container = useRef<HTMLDivElement>(null);
   const initial = useRef({ theme: props.theme, folder: props.folder });
 
@@ -29,6 +31,8 @@ export function TerminalView(props: Props) {
     if (!container.current) return;
     const terminal = openTerminal(container.current, {
       ...initial.current,
+      copyClaude,
+      onClaudeBlocked,
       onStatus,
       onNotice,
       onFolder,
@@ -38,7 +42,7 @@ export function TerminalView(props: Props) {
       handle.current = null;
       terminal.dispose();
     };
-  }, [handle, onStatus, onNotice, onFolder]);
+  }, [handle, copyClaude, onClaudeBlocked, onStatus, onNotice, onFolder]);
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-screen">
