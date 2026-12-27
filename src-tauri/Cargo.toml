@@ -1,9 +1,10 @@
 [package]
 name = "cmdora"
-version = "0.1.0"
+version = "0.1.1"
 description = "A lightweight enhanced Windows terminal"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.101"
+license = "MIT"
 
 [lib]
 name = "cmdora_lib"
@@ -26,3 +27,5 @@ codegen-units = 1
 lto = "fat"
 opt-level = "s"
 strip = true
+# Keeps the builder's user name and folders out of the executable.
+trim-paths = "object"
