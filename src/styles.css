@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme {
+  --color-chrome: #22252a;
+  --color-raised: #2c3036;
+  --color-screen: #181a1d;
+  --color-line: #353a41;
+  --color-ink: #e4e6e9;
+  --color-muted: #9aa1ab;
+  --color-gold: #d6ad60;
+  --color-alert: #e5786d;
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --color-chrome: #f1f2f4;
+  --color-raised: #ffffff;
+  --color-screen: #fbfbfc;
+  --color-line: #d3d7dd;
+  --color-ink: #23272d;
+  --color-muted: #5c6470;
+  --color-gold: #8a6414;
+  --color-alert: #b93a2e;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  background: var(--color-chrome);
+  color: var(--color-ink);
+  font-size: 13px;
+  user-select: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 1px;
+}
+
+dialog::backdrop {
+  background: #0000007a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

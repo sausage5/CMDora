@@ -1,0 +1,61 @@
+import type { ITheme } from "@xterm/xterm";
+import type { Theme } from "./config.ts";
+
+/** Terminal colours. The matching interface colours are in styles.css. */
+export const terminalThemes: Record<Theme, ITheme> = {
+  dark: {
+    background: "#181a1d",
+    foreground: "#dcdfe3",
+    cursor: "#d6ad60",
+    cursorAccent: "#181a1d",
+    selectionBackground: "#4a4636",
+    scrollbarSliderBackground: "#ffffff1f",
+    scrollbarSliderHoverBackground: "#ffffff33",
+    scrollbarSliderActiveBackground: "#ffffff47",
+    black: "#2c3036",
+    red: "#e5786d",
+    green: "#93bf85",
+    yellow: "#dcb971",
+    blue: "#7fa9d9",
+    magenta: "#bf95cf",
+    cyan: "#79bdbd",
+    white: "#cdd1d6",
+    brightBlack: "#7d8590",
+    brightRed: "#f29a90",
+    brightGreen: "#b0d7a3",
+    brightYellow: "#efd193",
+    brightBlue: "#a3c5ec",
+    brightMagenta: "#d7b4e4",
+    brightCyan: "#9bd6d5",
+    brightWhite: "#f5f6f8",
+  },
+  light: {
+    background: "#fbfbfc",
+    foreground: "#23272d",
+    cursor: "#8a6414",
+    cursorAccent: "#fbfbfc",
+    selectionBackground: "#ecdcb8",
+    scrollbarSliderBackground: "#0000001f",
+    scrollbarSliderHoverBackground: "#00000033",
+    scrollbarSliderActiveBackground: "#00000047",
+    black: "#23272d",
+    red: "#b93a2e",
+    green: "#3d7a2c",
+    yellow: "#8a6414",
+    blue: "#2b62a3",
+    magenta: "#83479c",
+    cyan: "#1f7272",
+    white: "#5c6470",
+    brightBlack: "#6b7380",
+    brightRed: "#cc4a3d",
+    brightGreen: "#4a8a37",
+    brightYellow: "#96700f",
+    brightBlue: "#3a73b8",
+    brightMagenta: "#9557ae",
+    brightCyan: "#2a8080",
+    brightWhite: "#3a4049",
+  },
+};
+
+/** Programs often pick colours that only suit a dark background. */
+export const contrast: Record<Theme, number> = { dark: 1, light: 4.5 };
